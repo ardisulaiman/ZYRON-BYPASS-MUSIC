@@ -34,6 +34,7 @@ The app can use a local audio file or detect a YouTube URL, process it with FFmp
 2. Enter the Roblox User/Group ID.
 3. Paste an Open Cloud API key with Assets read/write permissions.
 4. Paste an authorized YouTube URL or select a local audio file.
+   If YouTube returns HTTP 403, enable **Use login** and choose the browser where you are signed in to YouTube. Browser cookies are read only for that download and are not saved by ZYRON.
 5. Choose the speed, amplification, and duration.
 6. Click **Convert & Upload to Roblox**.
 7. Wait for Roblox moderation. The Asset ID and moderation state appear in the History table.

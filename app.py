@@ -126,6 +126,11 @@ class ZyronApp(tk.Tk):
         ttk.Entry(youtube_frame, textvariable=self.youtube_url).pack(side="left", fill="x", expand=True)
         self.youtube_state = ttk.Label(youtube_frame, text="", style="Card.TLabel", width=10)
         self.youtube_state.pack(side="right", padx=(8, 0))
+        self.use_browser_cookies = tk.BooleanVar(value=False)
+        ttk.Checkbutton(youtube_frame, text="Use login", variable=self.use_browser_cookies).pack(side="right", padx=(8, 0))
+        self.cookie_browser = ttk.Combobox(youtube_frame, values=("edge", "chrome", "firefox"), state="readonly", width=7)
+        self.cookie_browser.set("edge")
+        self.cookie_browser.pack(side="right", padx=(8, 0))
 
         ttk.Label(card, text="Atau file lokal", style="Card.TLabel").grid(row=7, column=0, sticky="w", pady=5)
         file_frame = ttk.Frame(card, style="Card.TFrame")
@@ -275,12 +280,16 @@ class ZyronApp(tk.Tk):
                     sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings",
                     "-x", "--audio-format", "mp3", "--audio-quality", "0",
                     "--ffmpeg-location", str(FFMPEG.parent), "-o", template,
-                    self.youtube_url.get().strip(),
                 ]
+                if self.use_browser_cookies.get():
+                    download_command.extend(["--cookies-from-browser", self.cookie_browser.get()])
+                download_command.append(self.youtube_url.get().strip())
                 result = subprocess.run(download_command, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=300)
                 matches = list(OUTPUT_DIR.glob(f"{prefix}.*"))
                 if result.returncode != 0 or not matches:
                     detail = result.stderr.decode(errors="replace")[-500:]
+                    if "HTTP Error 403" in detail and not self.use_browser_cookies.get():
+                        detail = "YouTube returned 403. Enable 'Use login', select the browser where you are signed in to YouTube, then retry."
                     raise RuntimeError(f"Gagal mengambil audio YouTube. {detail}")
                 downloaded = matches[0]
                 source = downloaded
