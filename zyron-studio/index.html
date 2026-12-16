@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="id">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ZYRON Studio</title><link rel="stylesheet" href="/style.css"><script src="/ui.js" defer></script></head>
+<body>
+  <header><div class="brand"><span class="mark">Z</span><div><b>ZYRON Studio</b><small>ZYRON CREATOR TOOLS</small></div></div><span class="local"><i></i> Lokal</span></header>
+  <main>
+    <section class="intro"><div class="eyebrow">CREATOR WORKSPACE</div><h1>ZYRON Studio</h1><p>Unduh, kemas, dan publikasikan aset Roblox milikmu dari satu tempat.</p></section>
+    <div class="layout">
+      <section class="card">
+        <div class="section-head"><span class="num">01</span><div><h2>Ambil aset</h2><p>Masukkan hingga 50 Asset ID atau URL Roblox.</p></div></div>
+        <label for="ids">Asset ID</label>
+        <textarea id="ids" rows="8" placeholder="123456789&#10;rbxassetid://987654321&#10;https://www.roblox.com/library/123456789"></textarea>
+        <div class="actions"><button id="fetchBtn">Ambil aset</button><button class="secondary" id="clearBtn">Bersihkan</button></div>
+        <p class="hint">Satu ID per baris, atau pisahkan dengan koma. Aset privat memerlukan akses yang sesuai.</p>
+      </section>
+      <section class="card">
+        <div class="section-head"><span class="num">02</span><div><h2>Pengaturan Roblox</h2><p>Opsional untuk unduhan publik, wajib untuk publish.</p></div></div>
+        <label for="key">Open Cloud API key</label><input id="key" type="password" autocomplete="off" placeholder="Tempel API key">
+        <div class="split"><div><label for="creatorType">Creator</label><select id="creatorType"><option>User</option><option>Group</option></select></div><div><label for="creatorId">Creator ID</label><input id="creatorId" inputmode="numeric" placeholder="ID user / group"></div></div>
+        <p class="hint">Key hanya berada di memori sesi ini dan dikirim ke Roblox melalui aplikasi lokal. Gunakan izin minimum.</p>
+      </section>
+    </div>
+    <section class="card results">
+      <div class="section-head"><span class="num">03</span><div><h2>Hasil pemrosesan</h2><p id="summary">Belum ada aset.</p></div></div>
+      <div id="progress" role="status" aria-live="polite"></div>
+      <div id="list" class="empty">Hasil unduhan akan muncul di sini.</div>
+      <div class="actions"><button id="zipBtn" disabled>Unduh ZIP</button><button class="secondary" id="wrapBtn" disabled>Bungkus RBXMX</button><button class="secondary" id="publishBtn" disabled>Publish terpilih</button></div>
+      <p class="hint">RBXMX menyimpan data mentah sebagai StringValue bernama RawAssetBase64 di dalam Folder. File ini merupakan wadah data.</p>
+    </section>
+    <section class="card publish">
+      <h2>Pengaturan publish</h2><p>Centang file hasil yang ingin dipublikasikan. Pilih tipe sesuai isi file.</p>
+      <div class="split"><div><label for="assetType">Tipe aset</label><select id="assetType"><option>Model</option><option>Animation</option><option>Audio</option><option>Image</option><option>Decal</option></select></div><div><label for="prefix">Awalan nama</label><input id="prefix" maxlength="30" value="Asset"></div></div>
+      <label for="desc">Deskripsi</label><input id="desc" maxlength="1000" placeholder="Deskripsi opsional">
+      <label class="check"><input id="consent" type="checkbox"> Saya memiliki aset ini atau izin untuk mengunggahnya.</label>
+      <p class="hint">Publish membuat Asset ID baru dan dapat menggunakan kuota Roblox. Periksa hasil sebelum mengulangi permintaan yang gagal atau terputus.</p>
+    </section>
+    <footer>ZYRON Studio · Aplikasi lokal independen</footer>
+  </main>
+</body>
+</html>
