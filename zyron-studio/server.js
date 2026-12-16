@@ -6,7 +6,7 @@ import { fetchAsset, publishAsset, getOperation, makeZip, parseIds } from './ser
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 3766);
-const files = new Map([['/', ['index.html','text/html; charset=utf-8']], ['/ui.js',['ui.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']]]);
+const files = new Map([['/', ['index.html','text/html; charset=utf-8']], ['/ui.js',['ui.js','text/javascript; charset=utf-8']], ['/input.js',['input.js','text/javascript; charset=utf-8']], ['/style.css',['style.css','text/css; charset=utf-8']]]);
 const send = (res, code, data, type = 'application/json; charset=utf-8', extra = {}) => {
   res.writeHead(code, {'Content-Type': type, 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', ...extra});
   res.end(Buffer.isBuffer(data) ? data : type.startsWith('application/json') ? JSON.stringify(data) : data);

@@ -13,7 +13,8 @@ Alternatif di terminal folder ini: `node server.js`.
 
 ## Penggunaan
 
-- Tempel hingga 50 ID atau URL Roblox, lalu pilih **Ambil aset**. File publik dapat dicoba tanpa key. Jika key diisi, pengambilan menggunakan endpoint Open Cloud yang memerlukan izin sesuai aset.
+- Tempel hingga 1.000 ID unik, URL Roblox, atau daftar Luau berbentuk `{"Nama", ID, "Jenis"}`. Referensi `rbxassetid://ID` juga dapat dibaca. Pilih **Ekstrak ID** untuk merapikan daftar tanpa menjalankan kode, atau **Ambil aset** untuk mengunduh.
+- Unduhan publik memakai endpoint publik. Centang **Gunakan key juga untuk unduhan privat** untuk memakai Open Cloud dengan izin yang sesuai. Roblox dapat menolak aset yang tidak dapat diakses akun tersebut.
 - **Unduh** menyimpan satu file. **Unduh ZIP** menyimpan semua hasil yang berhasil. Batas tiap file 20 MB dan total hasil sekitar 200 MB.
 - Centang hasil dan pilih **Bungkus RBXMX** untuk menyimpan data mentah dalam StringValue `RawAssetBase64` di model XML Roblox. Ini wadah data, belum merekonstruksi objek asli secara otomatis.
 - Untuk publish, isi API key, tipe dan ID creator, pilih tipe aset yang sesuai, centang hasil dan konfirmasi izin. Pilih **Publish terpilih**. Status operasi dipantau dan dapat dicek ulang.

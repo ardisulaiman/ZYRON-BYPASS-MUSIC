@@ -1,9 +1,10 @@
+import { parseAssetInput } from './input.js';
 const $ = id => document.getElementById(id);
-let items = [], busy = false;
+let items = [], busy = false, cancelled = false;
 const message = s => { $('progress').textContent = s; };
 function lock(v) {
   busy = v;
-  for (const id of ['fetchBtn','clearBtn','zipBtn','wrapBtn','publishBtn']) $(id).disabled = v;
+  for (const id of ['fetchBtn','extractBtn','clearBtn','zipBtn','wrapBtn','publishBtn']) $(id).disabled = v;
   if (!v) update();
 }
 function update() {
@@ -55,36 +56,33 @@ function render() {
   }
   update();
 }
-function parse(s) {
-  const ids=[];
-  for(const token of s.trim().split(/[\s,;]+/).filter(Boolean)) {
-    const m=token.match(/^(?:rbxassetid:\/\/|https?:\/\/(?:www\.)?roblox\.com\/(?:library|catalog|asset)\/)?(\d+)(?:\/[\w%-]*)?$/i) ||
-      token.match(/^https?:\/\/www\.roblox\.com\/asset\/\?id=(\d+)$/i);
-    if(!m || !/^[1-9]\d{0,18}$/.test(m[1])) throw new Error('ID tidak valid: '+token.slice(0,45));
-    if(!ids.includes(m[1])) ids.push(m[1]);
-  }
-  if(!ids.length || ids.length>50) throw new Error('Masukkan 1–50 ID unik.');
-  return ids;
-}
 $('fetchBtn').onclick=async()=>{
-  let ids;try{ids=parse($('ids').value)}catch(e){message(e.message);return}
+  let ids;try{ids=parseAssetInput($('ids').value)}catch(e){message(e.message);return}
+  if($('privateKey').checked && !$('key').value.trim()){message('Isi API key untuk unduhan privat.');return}
+  cancelled=false;$('cancelBtn').disabled=false;
   items=ids.map(id=>({id,status:'Menunggu'}));lock(true);render();
   let total=0;
   try {
     for(let i=0;i<ids.length;i++) {
+      if(cancelled) break;
       const item=items[i];message('Mengambil '+(i+1)+' / '+ids.length);
       try {
-        const {results:[r]}=await api('download',{ids:ids[i],key:$('key').value.trim()});
+          const {results:[r]}=await api('download',{ids:ids[i],key:$('privateKey').checked ? $('key').value.trim() : ''});
         if(!r.ok) throw new Error(r.error);
         const size=r.data.length*0.75;
         if(total+size>200*1024*1024) throw new Error('Batas total 200 MB tercapai.');
         total+=size;Object.assign(item,{filename:r.filename,data:r.data,selected:true,status:'Siap'});
       }catch(e){item.error=e.message}
-      render();
+      if(i<5 || i%10===0 || i===ids.length-1) render();
     }
-    message('Pemrosesan selesai.');
-  }finally{lock(false);render()}
+    message(cancelled?'Pemrosesan dihentikan.':'Pemrosesan selesai.');
+  }finally{$('cancelBtn').disabled=true;lock(false);render()}
 };
+$('extractBtn').onclick=()=>{
+  try {const ids=parseAssetInput($('ids').value);$('ids').value=ids.join('\n');message(ids.length+' ID unik berhasil diekstrak.');}
+  catch(e){message(e.message)}
+};
+$('cancelBtn').onclick=()=>{cancelled=true;message('Menghentikan setelah permintaan saat ini selesai…')};
 $('clearBtn').onclick=()=>{items=[];$('ids').value='';message('');render()};
 $('zipBtn').onclick=async()=>{
   lock(true);message('Membuat ZIP…');

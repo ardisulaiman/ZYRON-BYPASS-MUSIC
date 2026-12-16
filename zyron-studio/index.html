@@ -1,21 +1,22 @@
 <!doctype html>
 <html lang="id">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ZYRON Studio</title><link rel="stylesheet" href="/style.css"><script src="/ui.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ZYRON Studio</title><link rel="stylesheet" href="/style.css"><script type="module" src="/ui.js"></script></head>
 <body>
   <header><div class="brand"><span class="mark">Z</span><div><b>ZYRON Studio</b><small>ZYRON CREATOR TOOLS</small></div></div><span class="local"><i></i> Lokal</span></header>
   <main>
     <section class="intro"><div class="eyebrow">CREATOR WORKSPACE</div><h1>ZYRON Studio</h1><p>Unduh, kemas, dan publikasikan aset Roblox milikmu dari satu tempat.</p></section>
     <div class="layout">
       <section class="card">
-        <div class="section-head"><span class="num">01</span><div><h2>Ambil aset</h2><p>Masukkan hingga 50 Asset ID atau URL Roblox.</p></div></div>
+        <div class="section-head"><span class="num">01</span><div><h2>Ambil aset</h2><p>Tempel ID, URL Roblox, atau daftar Luau.</p></div></div>
         <label for="ids">Asset ID</label>
         <textarea id="ids" rows="8" placeholder="123456789&#10;rbxassetid://987654321&#10;https://www.roblox.com/library/123456789"></textarea>
-        <div class="actions"><button id="fetchBtn">Ambil aset</button><button class="secondary" id="clearBtn">Bersihkan</button></div>
-        <p class="hint">Satu ID per baris, atau pisahkan dengan koma. Aset privat memerlukan akses yang sesuai.</p>
+        <div class="actions"><button id="fetchBtn">Ambil aset</button><button class="secondary" id="extractBtn">Ekstrak ID</button><button class="secondary" id="clearBtn">Bersihkan</button><button class="secondary" id="cancelBtn" disabled>Stop</button></div>
+        <p class="hint">Maksimal 1.000 ID unik. Daftar Luau dibaca sebagai teks tanpa dijalankan. Aset privat memerlukan izin.</p>
       </section>
       <section class="card">
         <div class="section-head"><span class="num">02</span><div><h2>Pengaturan Roblox</h2><p>Opsional untuk unduhan publik, wajib untuk publish.</p></div></div>
         <label for="key">Open Cloud API key</label><input id="key" type="password" autocomplete="off" placeholder="Tempel API key">
+        <label class="check"><input id="privateKey" type="checkbox"> Gunakan key juga untuk unduhan privat</label>
         <div class="split"><div><label for="creatorType">Creator</label><select id="creatorType"><option>User</option><option>Group</option></select></div><div><label for="creatorId">Creator ID</label><input id="creatorId" inputmode="numeric" placeholder="ID user / group"></div></div>
         <p class="hint">Key hanya berada di memori sesi ini dan dikirim ke Roblox melalui aplikasi lokal. Gunakan izin minimum.</p>
       </section>

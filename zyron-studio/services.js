@@ -34,7 +34,12 @@ async function limitedBytes(r) {
 async function safeFetch(url, headers = {}) {
   let u = allowedUrl(url);
   for (let i=0; i<5; i++) {
-    const r = await fetch(u, {headers: u.hostname === 'apis.roblox.com' ? headers : {}, redirect:'manual', signal:AbortSignal.timeout(30000)});
+    let r;
+    try { r = await fetch(u, {headers: u.hostname === 'apis.roblox.com' ? headers : {}, redirect:'manual', signal:AbortSignal.timeout(30000)}); }
+    catch (e) {
+      if (['EACCES','EPERM'].includes(e.cause?.code)) throw new Error('Koneksi server lokal diblokir. Jalankan start.cmd di terminal Windows.');
+      throw new Error('Koneksi ke Roblox gagal. Periksa internet atau proxy. '+(e.cause?.code || e.name));
+    }
     if ([301,302,303,307,308].includes(r.status)) {
       const loc = r.headers.get('location'); await r.body?.cancel();
       if (!loc) throw new Error('Redirect tanpa lokasi.');
@@ -70,6 +75,7 @@ export async function fetchAsset(id, key='') {
   if (ct.includes('json')) {
     const raw = await limitedBytes(r); let j;
     try { j = JSON.parse(raw.toString()); } catch { throw new Error('Respons Roblox tidak valid.'); }
+    if (j.errors?.length) throw new Error('Roblox: '+(j.errors[0].message || 'Akses ditolak')+' (kode '+j.errors[0].code+').');
     const loc = j.locations?.[0]?.location || j.location || j.assetLocation;
     if (!loc) throw new Error('Roblox tidak menyediakan lokasi file untuk ID ini.');
     const file = await safeFetch(loc);
