@@ -55,12 +55,28 @@ def cloud(method, url, key, **kwargs):
         raise RuntimeError("Roblox HTTP " + str(r.status_code) + ": " + r.text[:600])
     return r.json()
 
-def upload(path, title, kind, creator, key):
+def upload(path, title, kind, creator, key, on_status=None):
     data = {"assetType": "Audio", "displayName": title[:50], "description": "Uploaded via ZYRON",
             "creationContext": {"creator": {("userId" if kind == "User" else "groupId"): creator}}}
     body, boundary = multipart({"request": json.dumps(data)}, "fileContent", path)
+    class UploadBody:
+        def __len__(self):
+            return len(body)
+
+        def __iter__(self):
+            last = -1
+            for offset in range(0, len(body), 256 * 1024):
+                end = min(offset + 256 * 1024, len(body))
+                yield body[offset:end]
+                percent = int(end * 100 / len(body))
+                if on_status and percent != last:
+                    on_status(f"Mengunggah {percent}%")
+                    last = percent
+            if on_status:
+                on_status("Menunggu Roblox")
     r = requests.post(API + "/assets", headers={"x-api-key": key,
-        "Content-Type": "multipart/form-data; boundary=" + boundary}, data=body, timeout=120)
+        "Content-Type": "multipart/form-data; boundary=" + boundary},
+        data=UploadBody() if on_status else body, timeout=120)
     if not r.ok:
         raise RuntimeError("Upload HTTP " + str(r.status_code) + ": " + r.text[:600])
     op = r.json()
@@ -68,6 +84,8 @@ def upload(path, title, kind, creator, key):
     ]
     if not opid:
         raise RuntimeError("Operation ID tidak tersedia")
+    if on_status:
+        on_status("Menunggu Roblox")
     for _ in range(90):
         time.sleep(2)
         op = cloud("GET", API + "/operations/" + str(opid), key)
@@ -420,3 +438,4 @@ class App(tk.Tk):
 
 if __name__ == "__main__":
     App().mainloop()
+

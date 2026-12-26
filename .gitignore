@@ -12,3 +12,7 @@ __pycache__/
 runtime/
 work/
 outputs/
+
+data/
+desktop-error.log
+/ZYRON.exe

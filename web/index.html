@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="id">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZYRON Studio</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div class="desktop-titlebar" id="titlebar">
+  <div class="title-drag pywebview-drag-region"><span class="title-mark">◈</span> ZYRON Audio Studio</div>
+  <div class="window-controls">
+    <button id="winmin" title="Minimize" aria-label="Minimize">−</button>
+    <button id="winmax" title="Maximize" aria-label="Maximize">□</button>
+    <button id="winclose" title="Close" aria-label="Close">×</button>
+  </div>
+</div>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="logo"><svg viewBox="0 0 32 32"><path d="M4 19V13m6 11V8m6 19V5m6 19V8m6 11V13"/></svg></div><div><strong>ZYRON</strong><small>Audio Studio</small></div></div>
+    <div class="nav-label">WORKSPACE</div>
+    <nav id="nav">
+      <button class="nav active" data-view="dashboard"><span>◈</span> Dashboard</button>
+      <button class="nav" data-view="upload"><span>↑</span> Upload audio</button>
+      <button class="nav" data-view="library"><span>▤</span> Library</button>
+      <button class="nav" data-view="permissions"><span>◇</span> Permissions</button>
+      <button class="nav" data-view="settings"><span>⚙</span> Settings</button>
+    </nav>
+    <div class="sidefoot"><i class="dot"></i> Local workspace <small>SQLite · Private</small></div>
+  </aside>
+  <main>
+    <header class="top"><div class="crumb">Workspace <b>/</b> <span id="crumb">Dashboard</span></div><div class="online"><i class="dot"></i> Local online</div></header>
+    <section id="dashboard" class="view">
+      <div class="hero"><div><div class="eyebrow">ZYRON STUDIO</div><h1>Audio workspace</h1><p>Kelola upload, koleksi, dan akses audio Roblox dalam satu tempat.</p><button class="primary" data-go="upload">＋ Upload audio</button></div><div class="wave" aria-hidden="true" id="wave"></div></div>
+      <div class="stats">
+        <article class="stat"><div class="stat-icon purple">▤</div><div><small>Total aset</small><strong id="total">0</strong></div></article>
+        <article class="stat"><div class="stat-icon cyan">◇</div><div><small>Akses tercatat</small><strong id="access">0</strong></div></article>
+        <article class="stat"><div class="stat-icon blue">♫</div><div><small>Antrean aktif</small><strong id="queued">0</strong></div></article>
+      </div>
+      <div class="panel"><div class="panel-head"><div><div class="eyebrow">COLLECTION</div><h2>Audio terbaru</h2></div><button class="ghost" data-go="library">Lihat library →</button></div><div id="recent"></div></div>
+    </section>
+    <section id="upload" class="view hidden">
+      <div class="heading"><div class="eyebrow">WORKSPACE / UPLOAD</div><h1>Upload audio</h1><p>Tambahkan sumber dan periksa judul sebelum mengunggah.</p></div>
+      <div class="columns"><div class="panel"><div class="panel-head"><h2>Sumber audio</h2><span class="badge">Batch</span></div>
+      <label>Link YouTube / TikTok <small>Satu link per baris</small></label><textarea id="urls" placeholder="https://youtu.be/...&#10;https://vt.tiktok.com/..."></textarea>
+      <div class="actions"><button class="primary" id="detect">Deteksi judul</button><label class="filebtn">＋ File lokal<input id="files" type="file" multiple accept=".mp3,.wav,.ogg,.flac" hidden></label></div>
+      <div class="actions"><label class="check"><input id="uselogin" type="checkbox"> Gunakan login browser</label>
+      <select id="browser" class="genre-select"><option value="edge">Edge</option><option value="chrome">Chrome</option><option value="firefox">Firefox</option></select></div>
+      <small class="muted">Opsional. Membaca cookie browser jika diaktifkan.</small>
+      <div class="divider"></div><h3>Antrean</h3><div id="queue"></div></div>
+      <div class="panel"><h2>Pengaturan upload</h2><label>Creator type</label><select id="kind"><option>User</option><option>Group</option></select>
+      <label>Creator ID</label><input id="creator" value="110155487" placeholder="ID numerik">
+      <label>Open Cloud API Key</label><input id="key" type="password" autocomplete="off" placeholder="Masukkan API key">
+      <button class="textbtn" id="showkey">Tampilkan / sembunyikan</button>
+      <div class="divider"></div><div class="fields"><div><label>Speed</label><input id="speed" type="number" step=".01" value="2.33"></div><div><label>dB</label><input id="volume" type="number" value="-4"></div><div><label>Durasi (s)</label><input id="duration" type="number" value="400"></div></div>
+      <label class="check"><input type="checkbox" id="rights"> Saya punya hak menggunakan audio ini</label>
+      <button class="primary wide" id="uploadgo">Convert & Upload</button></div></div>
+      <div class="panel hidden" id="runprogress" aria-live="polite">
+        <div class="panel-head"><h2>Progres batch</h2><span id="runstate" class="badge">Memproses</span></div>
+        <progress id="runbar" value="0" max="1"></progress><div id="runlist"></div>
+      </div>
+    </section>
+    <section id="library" class="view hidden">
+      <div class="heading"><div class="eyebrow">WORKSPACE / COLLECTION</div><h1>Library</h1><p>Koleksi aset tersimpan di database lokal.</p></div>
+      <div class="panel"><div class="panel-head"><input id="search" placeholder="Cari judul atau Asset ID"><select id="librarygenre" class="genre-filter" aria-label="Filter genre"></select><button class="ghost" id="copyall">Salin format</button></div>
+      <div id="librarylist"></div></div>
+    </section>
+    <section id="permissions" class="view hidden">
+      <div class="heading"><div class="eyebrow">WORKSPACE / ACCESS</div><h1>Permissions</h1><p>Berikan izin Use untuk aset yang sudah diunggah.</p></div>
+      <div class="columns"><div class="panel"><h2>Pilih aset</h2><label>Genre</label><select id="permgenre" class="genre-filter"></select><div class="actions"><button class="ghost" id="selectgenre">Pilih genre ini</button><button class="ghost" id="clearselect">Hapus pilihan</button></div><div id="selectlist"></div></div>
+      <div class="panel"><h2>Target akses</h2><label>Tipe target</label><select id="targetkind"><option>Universe</option><option>Group</option><option>User</option></select>
+      <label>Target ID</label><input id="target" placeholder="Contoh: 123456">
+      <label>API Key</label><input id="permkey" type="password" autocomplete="off" placeholder="asset-permissions:write">
+      <p>Universe ID adalah ID experience, bukan Place ID.</p><button class="primary wide" id="grantgo">Beri akses Use</button></div></div>
+    </section>
+    <section id="settings" class="view hidden">
+      <div class="heading"><div class="eyebrow">WORKSPACE / CONFIG</div><h1>Settings</h1><p>Pengelolaan data lokal.</p></div>
+      <div class="panel"><h2>Impor library</h2><p>Masukkan pasangan judul dan Asset ID, satu per baris.</p><textarea id="importtext" placeholder="DJ Gajelas - 90813479864"></textarea><button class="primary" id="importgo">Impor data</button></div>
+      <div class="panel"><h2>Sesi lokal</h2><p>Library tetap tersimpan saat server ditutup. Tunggu semua pekerjaan selesai sebelum menutup.</p><button class="ghost" id="stop">Tutup server</button></div>
+    </section>
+    <div id="notice" role="status" class="notice hidden"></div>
+    <dialog id="confirmdialog"><h2>Konfirmasi</h2><p id="confirmtext"></p>
+      <div class="actions"><button class="ghost" id="confirmno">Batal</button><button class="primary" id="confirmyes">Lanjutkan</button></div>
+    </dialog>
+  </main>
+</div>
+<script src="/ui.js"></script>
+</body></html>
