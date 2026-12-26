@@ -26,7 +26,7 @@ PERMS = "https://apis.roblox.com/asset-permissions-api/v1/assets/permissions"
 def short_title(title):
     title = re.sub(r"(?i)[\[(](?:official[^)\]]*|lyrics?[^)\]]*|audio|music video|hd|4k)[)\]]", "", title)
     title = re.sub(r"\s+", " ", title).strip(" -_|")
-    return (title[:47].rstrip() + "…") if len(title) > 48 else (title or "Audio")
+    return (title[:31].rstrip() + "…") if len(title) > 32 else (title or "Audio")
 
 def youtube_url(s):
     from urllib.parse import urlparse
@@ -99,11 +99,70 @@ def grant(ids, kind, target, key):
         "action": "Use", "requests": [{"assetId": int(a)} for a in ids]})
 
 class App(tk.Tk):
+    def dark_theme(self):
+        bg, panel, field = "#101114", "#191b20", "#242730"
+        fg, muted, accent = "#f0f1f4", "#a8adba", "#315ddb"
+        self.configure(bg=bg)
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(".", background=bg, foreground=fg, font=("Segoe UI", 10))
+        style.configure("TFrame", background=bg)
+        style.configure("TLabelframe", background=panel, bordercolor="#343842", relief="solid")
+        style.configure("TLabelframe.Label", background=panel, foreground=fg)
+        style.configure("TLabel", background=bg, foreground=fg)
+        style.configure("Panel.TLabel", background=panel, foreground=muted)
+        style.configure("TEntry", fieldbackground=field, foreground=fg, insertcolor=fg,
+                        bordercolor="#454956", padding=7)
+        style.map("TEntry", fieldbackground=[("readonly", field)], foreground=[("disabled", muted)])
+        style.configure("TCombobox", fieldbackground=field, background=field,
+                        foreground=fg, arrowcolor=fg, bordercolor="#454956", padding=5)
+        style.map("TCombobox", fieldbackground=[("readonly", field)],
+                  foreground=[("readonly", fg)], selectbackground=[("readonly", field)],
+                  selectforeground=[("readonly", fg)])
+        self.option_add("*TCombobox*Listbox.background", field)
+        self.option_add("*TCombobox*Listbox.foreground", fg)
+        self.option_add("*TCombobox*Listbox.selectBackground", accent)
+        style.configure("TButton", background=accent, foreground=fg, padding=(10, 7), borderwidth=0)
+        style.map("TButton", background=[("active", "#416eea"), ("disabled", "#343844")],
+                  foreground=[("disabled", muted)])
+        style.configure("TCheckbutton", background=panel, foreground=fg)
+        style.map("TCheckbutton", background=[("active", panel)], foreground=[("active", fg)])
+        style.configure("Treeview", background=field, fieldbackground=field, foreground=fg,
+                        bordercolor="#343842", rowheight=28)
+        style.configure("Treeview.Heading", background=panel, foreground=fg, padding=6)
+        style.map("Treeview", background=[("selected", accent)], foreground=[("selected", fg)])
+        style.configure("TScrollbar", background=field, troughcolor=panel, arrowcolor=fg)
+        if os.name == "nt":
+            try:
+                import ctypes
+                self.update_idletasks()
+                hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+                value = ctypes.c_int(1)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))
+            except Exception:
+                pass
+
+    def paste_key(self):
+        try:
+            value = self.clipboard_get().strip()
+            if value:
+                self.key.set(value)
+                self.key_entry.focus_set()
+                self.key_entry.icursor("end")
+        except tk.TclError:
+            messagebox.showinfo("API Key", "Clipboard kosong atau tidak berisi teks.", parent=self)
+
+    def toggle_key(self):
+        visible = self.key_entry.cget("show") == ""
+        self.key_entry.configure(show="•" if visible else "")
+        self.show_key.configure(text="Lihat" if visible else "Sembunyikan")
+
     def __init__(self):
         super().__init__()
         self.title("ZYRON Batch Audio")
         self.geometry("960x780")
         self.minsize(780, 640)
+        self.dark_theme()
         self.events = queue.Queue()
         self.busy = False
         self.rows = {}
@@ -127,15 +186,22 @@ class App(tk.Tk):
         ttk.Label(root, text="ZYRON  /  Batch Audio", font=("Segoe UI", 20, "bold")).pack(anchor="w")
         acct = ttk.LabelFrame(root, text="Akun Roblox", padding=10)
         acct.pack(fill="x", pady=8)
-        ttk.Combobox(acct, textvariable=self.kind, values=("User", "Group"), state="readonly", width=8).grid(row=0,column=0,padx=4)
-        ttk.Entry(acct, textvariable=self.creator, width=18).grid(row=0,column=1,padx=4)
-        ttk.Label(acct,text="User / Group ID").grid(row=0,column=2,padx=4)
-        ttk.Entry(acct, textvariable=self.key, show="•", width=32).grid(row=0,column=3,padx=4,sticky="ew")
-        ttk.Label(acct,text="API Key").grid(row=0,column=4,padx=4)
-        acct.columnconfigure(3,weight=1)
+        ttk.Label(acct,text="Tipe").grid(row=0,column=0,sticky="w",padx=4)
+        ttk.Label(acct,text="Creator ID").grid(row=0,column=1,sticky="w",padx=4)
+        ttk.Label(acct,text="API Key").grid(row=0,column=2,sticky="w",padx=4)
+        ttk.Combobox(acct, textvariable=self.kind, values=("User", "Group"), state="readonly", width=8).grid(row=1,column=0,padx=4,sticky="ew")
+        ttk.Entry(acct, textvariable=self.creator, width=15).grid(row=1,column=1,padx=4,sticky="ew")
+        self.key_entry = ttk.Entry(acct, textvariable=self.key, show="•")
+        self.key_entry.grid(row=1,column=2,padx=4,sticky="ew")
+        ttk.Button(acct,text="Paste",command=self.paste_key).grid(row=1,column=3,padx=4)
+        self.show_key = ttk.Button(acct,text="Lihat",command=self.toggle_key)
+        self.show_key.grid(row=1,column=4,padx=4)
+        acct.columnconfigure(2,weight=1)
         box = ttk.LabelFrame(root, text="Link YouTube · satu per baris", padding=10)
         box.pack(fill="x")
-        self.links = tk.Text(box,height=4,wrap="none",font=("Consolas",10))
+        self.links = tk.Text(box,height=4,wrap="none",font=("Consolas",10),
+                             bg="#242730",fg="#f0f1f4",insertbackground="#ffffff",
+                             selectbackground="#315ddb",relief="flat",padx=8,pady=6)
         self.links.pack(fill="x")
         self.links.bind("<<Modified>>", self.changed)
         bar = ttk.Frame(box)
@@ -354,4 +420,3 @@ class App(tk.Tk):
 
 if __name__ == "__main__":
     App().mainloop()
-
