@@ -1,358 +1,357 @@
-from __future__ import annotations
-
 import json
-import mimetypes
+import os
+import queue
+import re
 import subprocess
 import sys
 import threading
 import time
-import tkinter as tk
 import uuid
-from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
-from tkinter import filedialog, messagebox, ttk
-
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog
+import requests
+from core import multipart
 
 ROOT = Path(__file__).resolve().parent
-FFMPEG_MATCHES = list((ROOT / "tools").glob("ffmpeg-*-essentials_build/bin/ffmpeg.exe"))
-FFMPEG = FFMPEG_MATCHES[0] if FFMPEG_MATCHES else ROOT / "tools" / "ffmpeg.exe"
-OUTPUT_DIR = ROOT / "output"
-HISTORY_PATH = ROOT / "history.json"
-ROBLOX_API = "https://apis.roblox.com/assets/v1"
-SUPPORTED = {".mp3", ".wav", ".ogg", ".flac"}
+FF = ROOT / "tools" / "ffmpeg.exe"
+DENO = ROOT / "runtime" / "Scripts" / "deno.exe"
+if not DENO.exists():
+    DENO = Path(sys.executable).parent / "deno.exe"
+OUT = ROOT / "output"
+FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+API = "https://apis.roblox.com/assets/v1"
+PERMS = "https://apis.roblox.com/asset-permissions-api/v1/assets/permissions"
 
+def short_title(title):
+    title = re.sub(r"(?i)[\[(](?:official[^)\]]*|lyrics?[^)\]]*|audio|music video|hd|4k)[)\]]", "", title)
+    title = re.sub(r"\s+", " ", title).strip(" -_|")
+    return (title[:47].rstrip() + "…") if len(title) > 48 else (title or "Audio")
 
-def multipart(fields: dict[str, str], file_field: str, file_path: Path) -> tuple[bytes, str]:
-    boundary = f"----zyron{uuid.uuid4().hex}"
-    chunks: list[bytes] = []
-    for name, value in fields.items():
-        chunks.extend([
-            f"--{boundary}\r\n".encode(),
-            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode(),
-            value.encode(), b"\r\n",
-        ])
-    mime = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
-    chunks.extend([
-        f"--{boundary}\r\n".encode(),
-        f'Content-Disposition: form-data; name="{file_field}"; filename="{file_path.name}"\r\n'.encode(),
-        f"Content-Type: {mime}\r\n\r\n".encode(),
-        file_path.read_bytes(), b"\r\n",
-        f"--{boundary}--\r\n".encode(),
-    ])
-    return b"".join(chunks), boundary
+def youtube_url(s):
+    from urllib.parse import urlparse
+    try:
+        p = urlparse(s)
+        return p.scheme in ("https", "http") and (p.hostname or "").lower() in (
+            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be")
+    except ValueError:
+        return False
 
+def ytdlp(args, browser=None):
+    cmd = [sys.executable.replace("pythonw.exe", "python.exe"), "-m", "yt_dlp",
+           "--ignore-config", "--no-playlist", "--js-runtimes", "deno:" + str(DENO),
+           "--ffmpeg-location", str(FF)]
+    if browser:
+        cmd += ["--cookies-from-browser", browser]
+    r = subprocess.run(cmd + args, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", creationflags=FLAGS, timeout=360)
+    if r.returncode:
+        raise RuntimeError(r.stderr[-900:].strip() or "yt-dlp gagal")
+    return r.stdout
 
-def request_json(url: str, api_key: str, method: str = "GET", body: bytes | None = None, content_type: str | None = None) -> dict:
-    command = [
-        "curl.exe", "-sS", "--connect-timeout", "30", "--max-time", "120",
-        "-X", method, "-H", f"x-api-key: {api_key}", "-H", "Accept: application/json",
-        "-w", "\n%{http_code}", url,
+def cloud(method, url, key, **kwargs):
+    r = requests.request(method, url, headers={"x-api-key": key}, timeout=120, **kwargs)
+    if not r.ok:
+        raise RuntimeError("Roblox HTTP " + str(r.status_code) + ": " + r.text[:600])
+    return r.json()
+
+def upload(path, title, kind, creator, key):
+    data = {"assetType": "Audio", "displayName": title[:50], "description": "Uploaded via ZYRON",
+            "creationContext": {"creator": {("userId" if kind == "User" else "groupId"): creator}}}
+    body, boundary = multipart({"request": json.dumps(data)}, "fileContent", path)
+    r = requests.post(API + "/assets", headers={"x-api-key": key,
+        "Content-Type": "multipart/form-data; boundary=" + boundary}, data=body, timeout=120)
+    if not r.ok:
+        raise RuntimeError("Upload HTTP " + str(r.status_code) + ": " + r.text[:600])
+    op = r.json()
+    opid = op.get("operationId") or op.get("path", "").split("/")[-1
     ]
-    if content_type:
-        command[command.index("-w"):command.index("-w")] = ["-H", f"Content-Type: {content_type}", "--data-binary", "@-"]
-    result = subprocess.run(
-        command, input=body, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=150
-    )
-    if result.returncode != 0:
-        detail = result.stderr.decode(errors="replace").strip()
-        raise RuntimeError(f"Tidak dapat terhubung ke Roblox: {detail}")
-    output = result.stdout.decode(errors="replace")
-    payload, _, status_text = output.rpartition("\n")
-    try:
-        status_code = int(status_text)
-    except ValueError as error:
-        raise RuntimeError(f"Respons Roblox tidak valid: {output[:500]}") from error
-    if status_code >= 400:
-        raise RuntimeError(f"Roblox menolak request ({status_code}): {payload[:800]}")
-    try:
-        return json.loads(payload)
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"Respons Roblox tidak dapat dibaca: {payload[:500]}") from error
+    if not opid:
+        raise RuntimeError("Operation ID tidak tersedia")
+    for _ in range(90):
+        time.sleep(2)
+        op = cloud("GET", API + "/operations/" + str(opid), key)
+        if op.get("done"):
+            if op.get("error"):
+                raise RuntimeError(str(op["error"]))
+            result = op.get("response", {})
+            asset = result.get("assetId")
+            if not asset:
+                raise RuntimeError("Asset ID tidak tersedia")
+            return str(asset), result.get("moderationResult", {}).get("moderationState", "Unknown")
+    raise RuntimeError("Masih diproses Roblox. Periksa Creator Dashboard sebelum mengulang.")
 
+def parse_target(value, default):
+    value = value.strip()
+    match = re.fullmatch(r"(?i)(user|player|group|community|universe)\s*:\s*(\d+)", value)
+    if match:
+        kind = {"player": "User", "community": "Group"}.get(match[1].lower(), match[1].capitalize())
+        return kind, match[2]
+    match = re.fullmatch(r"(?i)https?://(?:www\.)?roblox\.com/(users|groups|communities)/(\d+)(?:/[^?#]*)?(?:[?#].*)?", value)
+    if match:
+        return ("User" if match[1].lower() == "users" else "Group"), match[2]
+    if value.isdigit():
+        return default, value
+    raise ValueError("Gunakan ID, player:ID, community:ID, universe:ID, atau link profil/grup Roblox.")
 
-class ZyronApp(tk.Tk):
-    def __init__(self) -> None:
+def grant(ids, kind, target, key):
+    return cloud("PATCH", PERMS, key, json={"subjectType": kind, "subjectId": target,
+        "action": "Use", "requests": [{"assetId": int(a)} for a in ids]})
+
+class App(tk.Tk):
+    def __init__(self):
         super().__init__()
-        self.title("ZYRON Audio Uploader")
-        self.geometry("760x860")
-        self.minsize(680, 760)
-        self.configure(bg="#101114")
-        self.file_path: Path | None = None
+        self.title("ZYRON Batch Audio")
+        self.geometry("960x780")
+        self.minsize(780, 640)
+        self.events = queue.Queue()
         self.busy = False
+        self.rows = {}
+        self.pending = None
+        self.last_text = ""
+        self.auto = tk.BooleanVar(value=True)
+        self.login = tk.BooleanVar(value=False)
+        self.browser = tk.StringVar(value="edge")
+        self.kind = tk.StringVar(value="User")
+        self.creator = tk.StringVar()
+        self.key = tk.StringVar()
+        self.target = tk.StringVar()
+        self.permit = tk.BooleanVar(value=False)
+        self.target_kind = tk.StringVar(value="Universe")
+        self.speed = tk.StringVar(value="2.33")
+        self.volume = tk.StringVar(value="-4")
+        self.duration = tk.StringVar(value="400")
+        self.status = tk.StringVar(value="Siap")
+        root = ttk.Frame(self, padding=16)
+        root.pack(fill="both", expand=True)
+        ttk.Label(root, text="ZYRON  /  Batch Audio", font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        acct = ttk.LabelFrame(root, text="Akun Roblox", padding=10)
+        acct.pack(fill="x", pady=8)
+        ttk.Combobox(acct, textvariable=self.kind, values=("User", "Group"), state="readonly", width=8).grid(row=0,column=0,padx=4)
+        ttk.Entry(acct, textvariable=self.creator, width=18).grid(row=0,column=1,padx=4)
+        ttk.Label(acct,text="User / Group ID").grid(row=0,column=2,padx=4)
+        ttk.Entry(acct, textvariable=self.key, show="•", width=32).grid(row=0,column=3,padx=4,sticky="ew")
+        ttk.Label(acct,text="API Key").grid(row=0,column=4,padx=4)
+        acct.columnconfigure(3,weight=1)
+        box = ttk.LabelFrame(root, text="Link YouTube · satu per baris", padding=10)
+        box.pack(fill="x")
+        self.links = tk.Text(box,height=4,wrap="none",font=("Consolas",10))
+        self.links.pack(fill="x")
+        self.links.bind("<<Modified>>", self.changed)
+        bar = ttk.Frame(box)
+        bar.pack(fill="x",pady=5)
+        ttk.Checkbutton(bar,text="Auto deteksi",variable=self.auto).pack(side="left")
+        ttk.Checkbutton(bar,text="Use login",variable=self.login).pack(side="left",padx=8)
+        ttk.Combobox(bar,textvariable=self.browser,values=("edge","chrome","firefox"),state="readonly",width=8).pack(side="left")
+        self.detect_btn = ttk.Button(bar,text="Deteksi judul",command=self.detect)
+        self.detect_btn.pack(side="right")
+        self.file_btn = ttk.Button(bar,text="Tambah file",command=self.files)
+        self.file_btn.pack(side="right",padx=6)
+        frame = ttk.Frame(root)
+        frame.pack(fill="both",expand=True,pady=8)
+        self.tree = ttk.Treeview(frame,columns=("title","source","status","asset"),show="headings",height=7)
+        for col, name, width in (("title","Judul singkat",210),("source","Sumber",180),("status","Status",150),("asset","Asset ID",110)):
+            self.tree.heading(col,text=name)
+            self.tree.column(col,width=width,stretch=True)
+        scroll = ttk.Scrollbar(frame,orient="vertical",command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.pack(side="left",fill="both",expand=True)
+        scroll.pack(side="right",fill="y")
+        self.tree.bind("<Double-1>",self.edit)
+        tools = ttk.Frame(root)
+        tools.pack(fill="x")
+        ttk.Button(tools,text="Edit judul",command=self.edit).pack(side="left")
+        ttk.Button(tools,text="Hapus pilihan",command=self.remove).pack(side="left",padx=5)
+        settings = ttk.LabelFrame(root,text="Konversi",padding=8)
+        settings.pack(fill="x",pady=6)
+        for label,var in (("Speed",self.speed),("dB",self.volume),("Durasi maks. (s)",self.duration)):
+            ttk.Label(settings,text=label).pack(side="left",padx=4)
+            ttk.Entry(settings,textvariable=var,width=7).pack(side="left",padx=4)
+        perms = ttk.LabelFrame(root,text="Izin penggunaan Roblox",padding=8)
+        perms.pack(fill="x")
+        ttk.Checkbutton(perms,text="Beri akses setelah upload",variable=self.permit).pack(side="left")
+        ttk.Combobox(perms,textvariable=self.target_kind,values=("Universe","Group","User"),state="readonly",width=10).pack(side="left",padx=5)
+        ttk.Entry(perms,textvariable=self.target,width=18).pack(side="left")
+        ttk.Label(perms,text="ID / link target").pack(side="left",padx=5)
+        ttk.Button(perms,text="Deteksi target",command=self.detect_target).pack(side="left",padx=5)
+        bottom = ttk.Frame(root)
+        bottom.pack(fill="x",pady=8)
+        self.run_btn = ttk.Button(bottom,text="Convert & Upload Semua",command=self.start)
+        self.run_btn.pack(side="right")
+        ttk.Label(bottom,textvariable=self.status,wraplength=530).pack(side="left",fill="x",expand=True)
+        self.after(100,self.drain)
 
-        style = ttk.Style(self)
-        style.theme_use("clam")
-        style.configure("TFrame", background="#101114")
-        style.configure("Card.TFrame", background="#17191e")
-        style.configure("TLabel", background="#101114", foreground="#e9e9eb", font=("Segoe UI", 10))
-        style.configure("Muted.TLabel", foreground="#969aa3")
-        style.configure("Card.TLabel", background="#17191e", foreground="#e9e9eb")
-        style.configure("TEntry", fieldbackground="#20232a", foreground="#ffffff", insertcolor="#ffffff", bordercolor="#343944", padding=8)
-        style.configure("TCombobox", fieldbackground="#20232a", foreground="#ffffff", padding=6)
-        style.configure("TButton", background="#2d5bd1", foreground="#ffffff", padding=(12, 9), borderwidth=0)
-        style.map("TButton", background=[("active", "#3b6ae0"), ("disabled", "#31343b")])
-        style.configure("Horizontal.TProgressbar", background="#4e7df0", troughcolor="#252831")
-
-        container = ttk.Frame(self, padding=22)
-        container.pack(fill="both", expand=True)
-        ttk.Label(container, text="ZYRON", font=("Segoe UI Semibold", 20)).pack(anchor="w")
-        ttk.Label(container, text="Convert dan upload audio langsung ke Roblox Creator.", style="Muted.TLabel").pack(anchor="w", pady=(2, 18))
-
-        card = ttk.Frame(container, style="Card.TFrame", padding=18)
-        card.pack(fill="x")
-
-        ttk.Label(card, text="Akun Roblox", style="Card.TLabel", font=("Segoe UI Semibold", 11)).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
-        ttk.Label(card, text="Tipe", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=5)
-        self.creator_type = ttk.Combobox(card, values=("User", "Group"), state="readonly", width=15)
-        self.creator_type.set("User")
-        self.creator_type.grid(row=1, column=1, sticky="ew", pady=5)
-
-        ttk.Label(card, text="User / Group ID", style="Card.TLabel").grid(row=2, column=0, sticky="w", pady=5)
-        self.creator_id = ttk.Entry(card)
-        self.creator_id.grid(row=2, column=1, sticky="ew", pady=5)
-
-        ttk.Label(card, text="Open Cloud API Key", style="Card.TLabel").grid(row=3, column=0, sticky="w", pady=5)
-        self.api_key = ttk.Entry(card, show="•")
-        self.api_key.grid(row=3, column=1, sticky="ew", pady=5)
-
-        ttk.Separator(card).grid(row=4, column=0, columnspan=2, sticky="ew", pady=16)
-        ttk.Label(card, text="Audio", style="Card.TLabel", font=("Segoe UI Semibold", 11)).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 10))
-        ttk.Label(card, text="Link YouTube", style="Card.TLabel").grid(row=6, column=0, sticky="w", pady=5)
-        youtube_frame = ttk.Frame(card, style="Card.TFrame")
-        youtube_frame.grid(row=6, column=1, sticky="ew", pady=5)
-        self.youtube_url = tk.StringVar()
-        self.youtube_url.trace_add("write", lambda *_: self.detect_youtube())
-        ttk.Entry(youtube_frame, textvariable=self.youtube_url).pack(side="left", fill="x", expand=True)
-        self.youtube_state = ttk.Label(youtube_frame, text="", style="Card.TLabel", width=10)
-        self.youtube_state.pack(side="right", padx=(8, 0))
-        self.use_browser_cookies = tk.BooleanVar(value=False)
-        ttk.Checkbutton(youtube_frame, text="Use login", variable=self.use_browser_cookies).pack(side="right", padx=(8, 0))
-        self.cookie_browser = ttk.Combobox(youtube_frame, values=("edge", "chrome", "firefox"), state="readonly", width=7)
-        self.cookie_browser.set("edge")
-        self.cookie_browser.pack(side="right", padx=(8, 0))
-
-        ttk.Label(card, text="Atau file lokal", style="Card.TLabel").grid(row=7, column=0, sticky="w", pady=5)
-        file_frame = ttk.Frame(card, style="Card.TFrame")
-        file_frame.grid(row=7, column=1, sticky="ew", pady=5)
-        self.file_label = ttk.Label(file_frame, text="Belum dipilih", style="Card.TLabel")
-        self.file_label.pack(side="left", fill="x", expand=True)
-        ttk.Button(file_frame, text="Pilih file", command=self.pick_file).pack(side="right")
-
-        ttk.Label(card, text="Advanced Settings", style="Card.TLabel", font=("Segoe UI Semibold", 11)).grid(row=8, column=0, columnspan=2, sticky="w", pady=(14, 8))
-        ttk.Label(card, text="Preset", style="Card.TLabel").grid(row=9, column=0, sticky="w", pady=5)
-        preset_frame = ttk.Frame(card, style="Card.TFrame")
-        preset_frame.grid(row=9, column=1, sticky="w", pady=5)
-        ttk.Button(preset_frame, text="Lambat 2.1x", command=lambda: self.set_speed(2.1)).pack(side="left", padx=(0, 5))
-        ttk.Button(preset_frame, text="Default 2.33x", command=lambda: self.set_speed(2.33)).pack(side="left", padx=5)
-        ttk.Button(preset_frame, text="Cepat 2.5x", command=lambda: self.set_speed(2.5)).pack(side="left", padx=5)
-        ttk.Button(preset_frame, text="Lebih Cepat 2.7x", command=lambda: self.set_speed(2.7)).pack(side="left", padx=5)
-        ttk.Button(preset_frame, text="Ultra 2.9x", command=lambda: self.set_speed(2.9)).pack(side="left", padx=5)
-
-        ttk.Label(card, text="Kecepatan", style="Card.TLabel").grid(row=10, column=0, sticky="w", pady=5)
-        self.speed = tk.DoubleVar(value=2.33)
-        speed_frame = ttk.Frame(card, style="Card.TFrame")
-        speed_frame.grid(row=10, column=1, sticky="ew")
-        ttk.Scale(speed_frame, from_=2.1, to=2.9, variable=self.speed, command=lambda _: self.update_values()).pack(side="left", fill="x", expand=True)
-        self.speed_value = ttk.Label(speed_frame, text="2.33x", style="Card.TLabel", width=6)
-        self.speed_value.pack(side="right", padx=(8, 0))
-
-        ttk.Label(card, text="Amplifikasi", style="Card.TLabel").grid(row=11, column=0, sticky="w", pady=5)
-        self.volume = tk.DoubleVar(value=-4)
-        volume_frame = ttk.Frame(card, style="Card.TFrame")
-        volume_frame.grid(row=11, column=1, sticky="ew")
-        ttk.Scale(volume_frame, from_=-20, to=20, variable=self.volume, command=lambda _: self.update_values()).pack(side="left", fill="x", expand=True)
-        self.volume_value = ttk.Label(volume_frame, text="-4 dB", style="Card.TLabel", width=6)
-        self.volume_value.pack(side="right", padx=(8, 0))
-
-        ttk.Label(card, text="Durasi Maks.", style="Card.TLabel").grid(row=12, column=0, sticky="w", pady=5)
-        self.duration = tk.IntVar(value=400)
-        duration_frame = ttk.Frame(card, style="Card.TFrame")
-        duration_frame.grid(row=12, column=1, sticky="ew")
-        ttk.Scale(duration_frame, from_=10, to=400, variable=self.duration, command=lambda _: self.update_values()).pack(side="left", fill="x", expand=True)
-        self.duration_value = ttk.Label(duration_frame, text="400s", style="Card.TLabel", width=6)
-        self.duration_value.pack(side="right", padx=(8, 0))
-
-        self.action = ttk.Button(card, text="Convert & Upload ke Roblox", command=self.start)
-        self.action.grid(row=13, column=0, columnspan=2, sticky="ew", pady=(22, 10))
-        self.progress = ttk.Progressbar(card, mode="indeterminate")
-        self.progress.grid(row=14, column=0, columnspan=2, sticky="ew", pady=5)
-        self.status = ttk.Label(card, text="Siap", style="Card.TLabel")
-        self.status.grid(row=15, column=0, columnspan=2, sticky="w", pady=(5, 0))
-        card.columnconfigure(1, weight=1)
-
-        history_frame = ttk.Frame(container, padding=(0, 16, 0, 0))
-        history_frame.pack(fill="both", expand=True)
-        ttk.Label(history_frame, text="History", font=("Segoe UI Semibold", 12)).pack(anchor="w", pady=(0, 8))
-        self.history = ttk.Treeview(history_frame, columns=("time", "name", "speed", "status", "asset"), show="headings", height=7)
-        for key, title, width in (("time", "Waktu", 110), ("name", "Audio", 250), ("speed", "Speed", 65), ("status", "Status", 90), ("asset", "Asset ID", 130)):
-            self.history.heading(key, text=title)
-            self.history.column(key, width=width, anchor="w")
-        self.history.pack(fill="both", expand=True)
-        self.load_history()
-
-    def pick_file(self) -> None:
-        selected = filedialog.askopenfilename(filetypes=[("Audio", "*.mp3 *.wav *.ogg *.flac")])
-        if selected:
-            self.file_path = Path(selected)
-            self.file_label.configure(text=self.file_path.name)
-            self.youtube_url.set("")
-
-    def valid_youtube_url(self) -> bool:
+    def drain(self):
         try:
-            parsed = urlparse(self.youtube_url.get().strip())
-            host = parsed.hostname.lower() if parsed.hostname else ""
-            return parsed.scheme in {"http", "https"} and host in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "music.youtube.com"}
-        except ValueError:
-            return False
+            while True:
+                fn,args,kwargs = self.events.get_nowait()
+                fn(*args,**kwargs)
+        except queue.Empty:
+            pass
+        self.after(100,self.drain)
 
-    def detect_youtube(self) -> None:
-        value = self.youtube_url.get().strip()
-        if not value:
-            self.youtube_state.configure(text="")
-        elif self.valid_youtube_url():
-            self.youtube_state.configure(text="✓ Terdeteksi")
-            self.file_path = None
-            self.file_label.configure(text="Belum dipilih")
-        else:
-            self.youtube_state.configure(text="Link salah")
+    def post(self,fn,*args,**kwargs):
+        self.events.put((fn,args,kwargs))
 
-    def set_speed(self, value: float) -> None:
-        self.speed.set(value)
-        self.update_values()
+    def changed(self,event=None):
+        if not self.links.edit_modified():
+            return
+        self.links.edit_modified(False)
+        if self.pending:
+            self.after_cancel(self.pending)
+        if self.auto.get():
+            self.pending = self.after(1200,self.detect)
 
-    def update_values(self) -> None:
-        self.speed_value.configure(text=f"{self.speed.get():.2f}x")
-        self.volume_value.configure(text=f"{self.volume.get():.0f} dB")
-        self.duration_value.configure(text=f"{self.duration.get():.0f}s")
+    def setbusy(self,b):
+        self.busy = b
+        for btn in (self.detect_btn,self.file_btn,self.run_btn):
+            btn.configure(state="disabled" if b else "normal")
 
-    def load_history(self) -> None:
-        try:
-            entries = json.loads(HISTORY_PATH.read_text(encoding="utf-8")) if HISTORY_PATH.exists() else []
-        except (OSError, json.JSONDecodeError):
-            entries = []
-        for entry in entries[:50]:
-            self.history.insert("", "end", values=(entry["time"], entry["name"], entry["speed"], entry["status"], entry["asset_id"]))
+    def add(self,source,title,status):
+        row = self.tree.insert("","end",values=(title,source,status,""))
+        self.rows[row] = {"source":source,"title":title}
+        return row
 
-    def record_history(self, name: str, status: str, asset_id: str = "-") -> None:
-        entry = {"time": datetime.now().strftime("%d/%m %H:%M"), "name": name, "speed": f"{self.speed.get():.2f}x", "status": status, "asset_id": asset_id}
-        try:
-            entries = json.loads(HISTORY_PATH.read_text(encoding="utf-8")) if HISTORY_PATH.exists() else []
-        except (OSError, json.JSONDecodeError):
-            entries = []
-        entries.insert(0, entry)
-        HISTORY_PATH.write_text(json.dumps(entries[:50], indent=2), encoding="utf-8")
-        self.history.insert("", 0, values=(entry["time"], entry["name"], entry["speed"], entry["status"], entry["asset_id"]))
+    def update_row(self,row,**changes):
+        if row not in self.rows:
+            return
+        self.rows[row].update(changes)
+        d = self.rows[row]
+        self.tree.item(row,values=(d["title"],d["source"],d.get("status",""),d.get("asset","")))
 
-    def set_status(self, text: str) -> None:
-        self.after(0, lambda: self.status.configure(text=text))
-
-    def start(self) -> None:
+    def detect(self):
+        self.pending = None
         if self.busy:
             return
-        creator_id = self.creator_id.get().strip()
-        api_key = self.api_key.get().strip()
-        has_youtube = self.valid_youtube_url()
-        if not creator_id.isdigit() or not api_key or (not self.file_path and not has_youtube):
-            messagebox.showwarning("Data belum lengkap", "Isi ID, API Key, lalu pilih file atau tempel link YouTube.")
+        lines = list(dict.fromkeys(x.strip() for x in self.links.get("1.0","end").splitlines() if x.strip()))
+        invalid = [x for x in lines if not youtube_url(x)]
+        if invalid:
+            self.status.set("Ada link YouTube tidak valid. Periksa tiap baris.")
             return
-        if self.file_path and self.file_path.suffix.lower() not in SUPPORTED:
-            messagebox.showerror("Format salah", "Gunakan MP3, WAV, OGG, atau FLAC.")
+        existing = {d["source"] for d in self.rows.values()}
+        todo = [x for x in lines if x not in existing]
+        if not todo:
             return
-        if not FFMPEG.exists():
-            messagebox.showerror("FFmpeg tidak ditemukan", str(FFMPEG))
-            return
-        self.busy = True
-        self.action.configure(state="disabled")
-        self.progress.start(12)
-        threading.Thread(target=self.process, args=(creator_id, api_key), daemon=True).start()
+        browser = self.browser.get() if self.login.get() else None
+        self.setbusy(True)
+        def worker():
+            for url in todo:
+                try:
+                    self.post(self.status.set,"Mendeteksi " + url)
+                    info = json.loads(ytdlp(["--skip-download","--dump-single-json",url],browser))
+                    self.post(self.add,url,short_title(info.get("title","Audio")),"Siap")
+                except Exception as e:
+                    self.post(self.add,url,short_title(url),"Deteksi gagal: " + str(e)[:180])
+            self.post(self.setbusy,False)
+            self.post(self.status.set,"Deteksi selesai. Klik dua kali judul untuk edit.")
+        threading.Thread(target=worker,daemon=True).start()
 
-    def process(self, creator_id: str, api_key: str) -> None:
-        downloaded: Path | None = None
+    def files(self):
+        for path in filedialog.askopenfilenames(filetypes=[("Audio","*.mp3 *.wav *.ogg *.flac")]):
+            if path not in {d["source"] for d in self.rows.values()}:
+                self.add(path,short_title(Path(path).stem),"Siap")
+
+    def edit(self,event=None):
+        selected = self.tree.selection()
+        if not selected or self.busy:
+            return
+        row = selected[0]
+        title = simpledialog.askstring("Edit judul","Judul Roblox (maks. 50 karakter)",
+                                       initialvalue=self.rows[row]["title"],parent=self)
+        if title and title.strip():
+            self.update_row(row,title=title.strip()[:50])
+
+    def remove(self):
+        if self.busy:
+            return
+        for row in self.tree.selection():
+            self.tree.delete(row)
+            self.rows.pop(row,None)
+
+    def detect_target(self):
         try:
-            OUTPUT_DIR.mkdir(exist_ok=True)
-            source = self.file_path
-            if self.valid_youtube_url():
-                self.set_status("Mengambil audio YouTube...")
-                prefix = f"youtube-{uuid.uuid4().hex}"
-                template = str(OUTPUT_DIR / f"{prefix}.%(ext)s")
-                download_command = [
-                    sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings",
-                    "-x", "--audio-format", "mp3", "--audio-quality", "0",
-                    "--ffmpeg-location", str(FFMPEG.parent), "-o", template,
-                ]
-                if self.use_browser_cookies.get():
-                    download_command.extend(["--cookies-from-browser", self.cookie_browser.get()])
-                download_command.append(self.youtube_url.get().strip())
-                result = subprocess.run(download_command, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=300)
-                matches = list(OUTPUT_DIR.glob(f"{prefix}.*"))
-                if result.returncode != 0 or not matches:
-                    detail = result.stderr.decode(errors="replace")[-500:]
-                    if "HTTP Error 403" in detail and not self.use_browser_cookies.get():
-                        detail = "YouTube returned 403. Enable 'Use login', select the browser where you are signed in to YouTube, then retry."
-                    raise RuntimeError(f"Gagal mengambil audio YouTube. {detail}")
-                downloaded = matches[0]
-                source = downloaded
-            if source is None:
-                raise RuntimeError("Sumber audio tidak ditemukan.")
-            display_stem = source.stem if not self.file_path else self.file_path.stem
-            output = OUTPUT_DIR / f"{display_stem}-zyron.mp3"
-            self.set_status("Mengonversi audio...")
-            command = [
-                str(FFMPEG), "-nostdin", "-y", "-i", str(source), "-vn",
-                "-af", f"asetrate=44100*{self.speed.get():.4f},aresample=44100,volume={self.volume.get():.1f}dB",
-                "-t", str(self.duration.get()), "-ar", "44100", "-ac", "2", "-b:a", "192k", str(output),
-            ]
-            result = subprocess.run(command, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=300)
-            if result.returncode != 0:
-                raise RuntimeError("FFmpeg gagal memproses file ini.")
+            kind, target = parse_target(self.target.get(), self.target_kind.get())
+            self.target_kind.set(kind)
+            self.target.set(target)
+            self.status.set("Target terdeteksi " + kind + " " + target + ". Izin diperiksa saat diberikan.")
+        except ValueError as e:
+            messagebox.showerror("Target", str(e))
 
-            self.set_status("Mengirim ke Roblox...")
-            creator_key = "userId" if self.creator_type.get() == "User" else "groupId"
-            request_data = {
-                "assetType": "Audio",
-                "displayName": display_stem[:50],
-                "description": "Uploaded via ZYRON Desktop",
-                "creationContext": {"creator": {creator_key: creator_id}},
-            }
-            body, boundary = multipart({"request": json.dumps(request_data)}, "fileContent", output)
-            operation = request_json(
-                f"{ROBLOX_API}/assets", api_key, "POST", body,
-                f"multipart/form-data; boundary={boundary}",
-            )
-            operation_id = operation.get("operationId") or operation.get("path", "").split("/")[-1]
-            if not operation_id:
-                raise RuntimeError("Roblox tidak memberikan Operation ID.")
-
-            for _ in range(60):
-                self.set_status("Menunggu moderasi Roblox...")
-                time.sleep(2)
-                operation = request_json(f"{ROBLOX_API}/operations/{operation_id}", api_key)
-                if operation.get("done"):
-                    break
-            if not operation.get("done"):
-                raise RuntimeError("Roblox masih memproses audio. Cek Creator Dashboard nanti.")
-            if operation.get("error"):
-                raise RuntimeError(operation["error"].get("message", "Roblox menolak upload."))
-            asset = operation.get("response", {})
-            asset_id = asset.get("assetId", "-")
-            moderation = asset.get("moderationResult", {}).get("moderationState", "Unknown")
-            if moderation == "Rejected":
-                raise RuntimeError(f"Audio ditolak moderasi Roblox. Asset ID: {asset_id}")
-            self.after(0, lambda: self.record_history(display_stem, moderation, asset_id))
-            self.after(0, lambda: messagebox.showinfo("Upload berhasil", f"Asset ID: {asset_id}\nStatus: {moderation}"))
-            self.set_status(f"Selesai — Asset ID {asset_id}")
-        except Exception as error:
-            self.set_status("Gagal")
-            error_message = str(error)
-            self.after(0, lambda message=error_message: messagebox.showerror("Proses gagal", message))
-        finally:
-            if downloaded and downloaded.exists():
-                downloaded.unlink(missing_ok=True)
-            self.busy = False
-            self.after(0, self.progress.stop)
-            self.after(0, lambda: self.action.configure(state="normal"))
-
+    def start(self):
+        if self.busy or not self.rows:
+            return
+        key, creator = self.key.get().strip(), self.creator.get().strip()
+        kind = self.kind.get()
+        target_kind, target = self.target_kind.get(), self.target.get().strip()
+        permit = self.permit.get()
+        if permit:
+            try:
+                target_kind, target = parse_target(target, target_kind)
+                self.target_kind.set(target_kind)
+                self.target.set(target)
+            except ValueError as e:
+                messagebox.showerror("Target", str(e))
+                return
+        try:
+            speed, volume, duration = float(self.speed.get()), float(self.volume.get()), int(self.duration.get())
+            if not (0.5 <= speed <= 4 and -30 <= volume <= 20 and 1 <= duration <= 400):
+                raise ValueError()
+        except ValueError:
+            messagebox.showerror("Konversi","Speed 0.5–4, dB -30–20, durasi 1–400.")
+            return
+        if not key or not creator.isdigit() or (permit and not target.isdigit()):
+            messagebox.showerror("Data belum lengkap","Isi API key, Creator ID, dan ID target jika izin diaktifkan.")
+            return
+        todo = [(r,d.copy()) for r,d in self.rows.items() if not d.get("asset")]
+        if not todo:
+            return
+        if not messagebox.askyesno("Konfirmasi","Upload " + str(len(todo)) + " audio ke Roblox?" +
+            ("\nBerikan izin Use ke " + target_kind + " " + target + " setelah upload." if permit else "") +
+            "\nPastikan lo punya hak atas semua audio."):
+            return
+        browser = self.browser.get() if self.login.get() else None
+        self.setbusy(True)
+        def worker():
+            OUT.mkdir(exist_ok=True)
+            for row,d in todo:
+                temp = None
+                try:
+                    self.post(self.update_row,row,status="Memproses")
+                    source = d["source"]
+                    uid = uuid.uuid4().hex
+                    if youtube_url(source):
+                        ytdlp(["-f","bestaudio","-o",str(OUT / (uid + ".%(ext)s")),source],browser)
+                        matches = list(OUT.glob(uid + ".*"))
+                        if not matches:
+                            raise RuntimeError("File unduhan tidak ditemukan")
+                        temp = matches[0]
+                        source = str(temp)
+                    dest = OUT / (uid + ".mp3")
+                    r = subprocess.run([str(FF),"-nostdin","-y","-i",source,"-vn","-af",
+                        f"asetrate=44100*{speed},aresample=44100,volume={volume}dB",
+                        "-t",str(duration),"-ar","44100","-ac","2","-b:a","192k",str(dest)],
+                        capture_output=True,creationflags=FLAGS,timeout=300)
+                    if r.returncode:
+                        raise RuntimeError("FFmpeg gagal")
+                    self.post(self.update_row,row,status="Upload")
+                    asset, moderation = upload(dest,d["title"],kind,creator,key)
+                    self.post(self.update_row,row,asset=asset,status=moderation)
+                    if permit and moderation != "Rejected":
+                        try:
+                            response = grant([asset],target_kind,target,key)
+                            ok = str(asset) in [str(x) for x in response.get("successAssetIds",[])]
+                            self.post(self.update_row,row,status=moderation + (" / Izin OK" if ok else " / Izin gagal: " + str(response.get("errors",""))[:100]))
+                        except Exception as e:
+                            self.post(self.update_row,row,status="Izin gagal: " + str(e)[:120])
+                except Exception as e:
+                    self.post(self.update_row,row,status="Gagal: " + str(e)[:160])
+                finally:
+                    if temp:
+                        temp.unlink(missing_ok=True)
+            self.post(self.setbusy,False)
+            self.post(self.status.set,"Batch selesai. Periksa status setiap audio.")
+        threading.Thread(target=worker,daemon=True).start()
 
 if __name__ == "__main__":
-    ZyronApp().mainloop()
+    App().mainloop()
+

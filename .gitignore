@@ -8,3 +8,7 @@ __pycache__/
 .env
 *.db
 *.sqlite*
+
+runtime/
+work/
+outputs/
