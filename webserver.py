@@ -29,6 +29,18 @@ JOBS = {}
 LOCK = threading.Lock()
 GENRES = ("BKB INDO", "BKB ENGLISH", "RNB", "Pop", "Hip Hop", "EDM", "Dangdut", "Other")
 
+def compact_title(value):
+    text = re.sub(r"(?i)[\[(](?:official[^)\]]*|lyrics?[^)\]]*|audio|music video|hd|4k)[)\]]", "", str(value))
+    text = re.sub(r"\s+", " ", text).strip(" -_|")
+    def abbreviate(part):
+        words = re.findall(r"[^\W\d_]+", part, re.UNICODE)
+        if 2 <= len(words) <= 4 and re.fullmatch(r"[\w\s]+", part) and words[0].upper() != "DJ":
+            return "".join(w[0].upper() for w in words)
+        return part
+    parts = re.split(r"\s+[-–—]\s+", text)
+    result = " - ".join(abbreviate(p.strip()) for p in parts)
+    return (result[:31].rstrip() + "…") if len(result) > 32 else (result or "Audio")
+
 def supported_url(value):
     try:
         p = urlparse(value)
@@ -83,6 +95,8 @@ def init():
             c.execute("ALTER TABLE assets ADD COLUMN genre TEXT DEFAULT 'Other'")
             for row in c.execute("SELECT id,title FROM assets").fetchall():
                 c.execute("UPDATE assets SET genre=? WHERE id=?", (detect_genre(row["title"]), row["id"]))
+        if "original_title" not in columns:
+            c.execute("ALTER TABLE assets ADD COLUMN original_title TEXT")
     history = ROOT / "history.json"
     if history.exists():
         try:
@@ -94,19 +108,28 @@ def init():
         except (ValueError, OSError, TypeError):
             pass
 
-def save(asset, title, source, status, genre=None):
+def save(asset, title, source, status, genre=None, original_title=None):
     genre = genre if genre in GENRES else detect_genre(title)
     with db() as c:
-        c.execute("INSERT OR IGNORE INTO assets(id,title,source,status,created,genre) VALUES(?,?,?,?,?,?)",
-                  (asset, title, source, status, time.strftime("%Y-%m-%d %H:%M"), genre))
+        c.execute("INSERT OR IGNORE INTO assets(id,title,source,status,created,genre,original_title) VALUES(?,?,?,?,?,?,?)",
+                  (asset, title, source, status, time.strftime("%Y-%m-%d %H:%M"), genre, original_title))
 
 def job(fn):
     jid = uuid.uuid4().hex
     with LOCK:
-        JOBS[jid] = {"state":"running", "items":[], "message":"Memproses"}
+        expired = [k for k,v in JOBS.items() if v["state"] != "running" and
+                   time.monotonic() - v["created"] > 3600]
+        for k in expired:
+            del JOBS[k]
+        JOBS[jid] = {"state":"running", "items":[], "stages":{}, "message":"Memproses",
+                     "created":time.monotonic()}
     def progress(item):
         with LOCK:
-            JOBS[jid]["items"].append(item)
+            if item.get("phase"):
+                JOBS[jid]["stages"][item.get("source", "")] = item
+            else:
+                JOBS[jid]["stages"].pop(item.get("source", ""), None)
+                JOBS[jid]["items"].append(item)
     def run():
         try:
             fn(progress)
@@ -120,6 +143,12 @@ def job(fn):
 
 def safe_error(e, key=""):
     msg = str(e)
+    if "confirm you" in msg.lower() and "bot" in msg.lower():
+        return "YouTube meminta login. Aktifkan login browser dengan akun yang berwenang, lalu coba lagi."
+    if "403" in msg or "forbidden" in msg.lower():
+        return "Layanan menolak akses (403). Coba lagi nanti atau gunakan file audio lokal yang berhak lo pakai."
+    if "bad record mac" in msg.lower() or "ssl" in msg.lower():
+        return "Koneksi TLS gagal. Periksa jaringan lalu coba lagi."
     return (msg.replace(key, "[redacted]") if key else msg)[:500]
 
 def download_media(src, prefix, report, browser=None):
@@ -153,8 +182,10 @@ def download_media(src, prefix, report, browser=None):
         proc.stdout.close()
     if code:
         detail = " ".join(lines)
+        if "confirm you" in detail.lower() and "bot" in detail.lower():
+            raise ValueError("YouTube meminta login. Aktifkan login browser jika akun lo berwenang.")
         if "403" in detail or "Forbidden" in detail:
-            raise ValueError("YouTube menolak unduhan (HTTP 403). Coba ulang atau aktifkan login browser jika video memerlukannya.")
+            raise ValueError("Layanan menolak unduhan (403). Coba lagi atau gunakan file lokal yang berhak lo pakai.")
         raise ValueError(detail[-500:] or "Unduhan gagal atau melewati batas waktu.")
     matches = [f for f in prefix.parent.glob(prefix.name + "-src.*") if f.suffix != ".part"]
     if not matches:
@@ -206,7 +237,7 @@ def upload_batch(p, progress):
             report("Mengunggah ke Roblox")
             asset, status = audio.upload(dest, title, kind, creator, key, on_status=report)
             save(asset, title, src if supported_url(src) else "File lokal", status,
-                 item.get("genre"))
+                 item.get("genre"), item.get("original_title"))
             progress({"source":src, "title":title, "id":asset, "status":status})
             if local and downloaded:
                 downloaded.unlink(missing_ok=True)
@@ -282,6 +313,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows = [dict(r) for r in c.execute("SELECT * FROM assets ORDER BY created DESC")]
             for r in rows:
                 r["permissions"] = json.loads(r["permissions"])
+                r["display_title"] = compact_title(r["title"])
             return self.reply(200, rows)
         if path.startswith("/api/jobs/"):
             with LOCK:
@@ -303,7 +335,14 @@ class Handler(BaseHTTPRequestHandler):
                 if ext not in {".mp3", ".wav", ".ogg", ".flac"}:
                     raise ValueError("Format tidak didukung")
                 name = uuid.uuid4().hex + ext
-                (TEMP / name).write_bytes(self.rfile.read(length))
+                with (TEMP / name).open("wb") as f:
+                    remaining = length
+                    while remaining:
+                        chunk = self.rfile.read(min(1024 * 1024, remaining))
+                        if not chunk:
+                            raise ValueError("Transfer file terputus.")
+                        f.write(chunk)
+                        remaining -= len(chunk)
                 return self.reply(200, {"source":name})
             if length > 1024 * 1024:
                 raise ValueError("Request terlalu besar")
@@ -311,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/detect":
                 urls = list(dict.fromkeys(p.get("urls", [])))[:100]
                 def detect(progress):
-                    for url in urls:
+                    def one(url):
                         try:
                             if not supported_url(url):
                                 raise ValueError("Link YouTube/TikTok tidak valid")
@@ -319,10 +358,12 @@ class Handler(BaseHTTPRequestHandler):
                             browser = browser if browser in ("edge", "chrome", "firefox") else None
                             info = json.loads(audio.ytdlp(["--skip-download","--dump-single-json",url], browser))
                             title = info.get("title","Audio")
-                            progress({"source":url, "title":audio.short_title(title),
+                            progress({"source":url, "title":compact_title(title), "original_title":title,
                                       "genre":detect_genre(title, info)})
                         except Exception as e:
                             progress({"source":url, "error":safe_error(e)})
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        list(pool.map(one, urls))
                 return self.reply(200, {"job":job(detect)})
             if path == "/api/upload":
                 return self.reply(200, {"job":job(lambda progress:upload_batch(p,progress))})
@@ -342,7 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute("UPDATE assets SET genre=? WHERE id=?", (genre, asset))
                 return self.reply(200, {"ok":True})
             if path == "/api/classify":
-                return self.reply(200, {"genre":detect_genre(str(p.get("title","")))})
+                title = str(p.get("title",""))
+                return self.reply(200, {"genre":detect_genre(title), "title":compact_title(title)})
             if path == "/api/stop":
                 self.reply(200, {"ok":True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
